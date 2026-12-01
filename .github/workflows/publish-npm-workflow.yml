@@ -131,7 +131,6 @@ jobs:
           echo "skip=false" >> "$GITHUB_OUTPUT"
       - name: Sync To Developer Document
         if: steps.sign.outputs.skip != 'true'
-        continue-on-error: true
         env:
           SYNC_URL: ${{ vars.DEVELOPER_DOCUMENT_SYNC_URL || secrets.DEVELOPER_DOCUMENT_SYNC_URL || 'https://develop.leapin-ai.com/api/v1' }}
           OPENAPI_APP_ID: ${{ secrets.DEVELOPER_DOCUMENT_OPENAPI_APP_ID }}
@@ -141,6 +140,9 @@ jobs:
           DEVELOPER_DOCUMENT_PACKAGE_TYPE: ${{ inputs.developer_document_package_type }}
         run: |
           node <<'NODE'
+          const http = require('node:http');
+          const https = require('node:https');
+
           const syncUrl = (process.env.SYNC_URL || 'https://develop.leapin-ai.com/api/v1').replace(/\/$/, '');
           const packageName = process.env.PACKAGE_NAME;
           const packageType = process.env.DEVELOPER_DOCUMENT_PACKAGE_TYPE || 'other';
@@ -153,6 +155,21 @@ jobs:
             'x-openapi-expire': process.env.OPENAPI_EXPIRE,
             'x-openapi-signature': process.env.OPENAPI_SIGNATURE
           };
+
+          // 必须读到响应再退出：提前断开会被入口层当作客户端放弃而取消上游请求，同步静默失败
+          const post = (url, payload) =>
+            new Promise((resolve, reject) => {
+              const client = url.protocol === 'http:' ? http : https;
+              const req = client.request(url, { method: 'POST', headers, timeout: 30000 }, response => {
+                let text = '';
+                response.setEncoding('utf8');
+                response.on('data', chunk => (text += chunk));
+                response.on('end', () => resolve({ status: response.statusCode, text }));
+              });
+              req.on('timeout', () => req.destroy(new Error('请求超时（30s）')));
+              req.on('error', reject);
+              req.end(payload);
+            });
 
           (async () => {
             let path;
@@ -175,19 +192,14 @@ jobs:
             }
 
             const url = new URL(`${syncUrl}${path}`);
-            const client = require(url.protocol === 'http:' ? 'node:http' : 'node:https');
-            const req = client.request(url, { method: 'POST', headers });
-            req.on('finish', () => {
-              console.log(`Developer Document sync triggered (${syncType}), not waiting for result`);
-              process.exit(0);
-            });
-            req.on('error', error => {
-              console.error(`Developer Document sync request error: ${error.message}`);
-              process.exit(0);
-            });
-            req.end(JSON.stringify(body));
+            const { status, text } = await post(url, JSON.stringify(body));
+            const summary = text.length > 500 ? `${text.slice(0, 500)}...` : text;
+            if (status < 200 || status >= 300) {
+              throw new Error(`HTTP ${status}: ${summary}`);
+            }
+            console.log(`Developer Document sync triggered (${syncType}): HTTP ${status} ${summary}`);
           })().catch(error => {
             console.error(`Developer Document sync failed: ${error.message}`);
-            process.exit(0);
+            process.exit(1);
           });
           NODE

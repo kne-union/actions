@@ -54,10 +54,11 @@ jobs:
       contents: write
     continue-on-error: true
     steps:
+      # docs-dist 的 artifact 根目录就是构建产物内容（无 build/ 前缀），下载时必须落到 ./build
       - uses: actions/download-artifact@v7
         with:
           name: docs-dist
-          path: ./
+          path: ./build
       - uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}

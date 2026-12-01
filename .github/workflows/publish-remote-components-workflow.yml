@@ -15,7 +15,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -23,7 +23,8 @@ jobs:
           registry-url: https://registry.npmjs.org/
           node-version: 24
       - run: npm i 
-      - run: npm run build
+      - name: Build npm dist (remote only)
+        run: REMOTE_ONLY=true GENERATE_SOURCEMAP=false npm run build
       - uses: actions/upload-artifact@v6
         with:
           name: build-dist
@@ -31,6 +32,12 @@ jobs:
             ./build
             ./package.json
             ./README.md
+      - name: Build docs dist (full docs site)
+        run: rm -rf build && npm run build:docs
+      - uses: actions/upload-artifact@v6
+        with:
+          name: docs-dist
+          path: ./build
   publish-npm:
     needs: build
     uses: kne-union/actions/.github/workflows/publish-npm-workflow.yml@master
@@ -39,6 +46,22 @@ jobs:
       package_name: ${{inputs.package_name}}
       developer_document_sync_type: remote-component
       developer_document_package_type: frontend
+  deploy-docs:
+    needs: [build, publish-npm]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    continue-on-error: true
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: docs-dist
+          path: ./
+      - uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./build
   sync-static-data:
     runs-on: ubuntu-latest
     needs: publish-npm
